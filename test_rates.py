@@ -1,0 +1,43 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from rates import archive, refresh, sources
+
+
+def sample(day, price=1):
+    return dict(at=day+'+00:00', kind='instance', rows=[['A40',48,price]], url='https://example.org')
+
+
+class PriceTest(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.root = Path(d.name)
+        self.latest = self.root/'rates.json'
+
+    def test_partial_failure_preserves_snapshot_and_skips_stale_day(self):
+        old = sample('2026-12-31T23:50:00')
+        new = sample('2027-01-01T00:05:00',2)
+        self.latest.write_text(json.dumps({'Lambda':old}))
+        errors = refresh(self.latest, lambda n: None if n=='Lambda' else new)
+        self.assertEqual(errors,['Lambda'])
+        data = json.loads(self.latest.read_text())
+        self.assertEqual(data['Lambda'],old)
+        self.assertEqual(data['Runpod'],new)
+        jan = json.loads((self.root/'history/2027-01.json').read_text())
+        self.assertNotIn('Lambda',jan['2027-01-01'])
+        self.assertEqual(len(jan['2027-01-01']),len(sources)-1)
+        self.assertTrue((self.root/'history/2026-12.json').exists())
+
+    def test_retries_keep_latest_success(self):
+        for hour in ('03','06','01','06'):
+            archive({'Lambda':sample('2026-12-26T'+hour+':00:00',int(hour))},self.root)
+        month=json.loads((self.root/'2026-12.json').read_text())
+        self.assertEqual(len(month),1)
+        self.assertEqual(month['2026-12-26']['Lambda']['rows'],[['A40',48,6]])
+
+    def test_all_failed(self):
+        self.latest.write_text(json.dumps({'Lambda':sample('2026-12-26T00:00:00')}))
+        self.assertEqual(refresh(self.latest,lambda _:None),list(sources))
+        self.assertEqual(list(json.loads(self.latest.read_text())),['Lambda'])

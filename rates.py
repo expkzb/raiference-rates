@@ -68,19 +68,61 @@ def parse(provider,src):
 def fetch(provider):
     url,kind=sources[provider]
     try:
-        src=subprocess.check_output(['curl','-fsSL','--max-time','25',url]).decode()
+        src=subprocess.check_output(['curl','-fsSL','--max-time','25','--retry','1','--retry-max-time','30',url]).decode()
         rows=parse(provider,src)
         print(provider,len(rows))
         return dict(url=url,kind=kind,at=datetime.datetime.now(datetime.timezone.utc).isoformat(),rows=rows)
     except Exception as e:
-        print(provider,'kept previous snapshot',repr(e),file=sys.stderr)
+        # Keep provider responses out of public annotations.
+        print(f'::error title={provider} refresh failed::{provider}: {type(e).__name__}. Keeping the last valid snapshot.',file=sys.stderr)
 
-if __name__=='__main__':
-    data=json.loads(out.read_text()) if out.exists() else {}
+
+def store(path, data, compact=False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix('.tmp')
+    text = json.dumps(data, separators=(',', ':')) if compact else json.dumps(data, indent=1)
+    tmp.write_text(text, encoding='utf-8')
+    tmp.replace(path)
+
+
+def archive(records, folder):
+    """Last successful observation per provider per UTC day; never redate stale data."""
+    months = {}
+    for name, record in records.items():
+        ts = datetime.datetime.fromisoformat(record['at'])
+        if not ts.tzinfo:
+            raise ValueError('Missing UTC offset')
+        day = ts.astimezone(datetime.timezone.utc).date().isoformat()
+        path = folder / (day[:7]+'.json')
+        if path not in months:
+            months[path] = json.loads(path.read_text()) if path.exists() else {}
+        providers = months[path].setdefault(day, {})
+        prev = providers.get(name)
+        if not prev or datetime.datetime.fromisoformat(prev['at']) < ts:
+            providers[name] = {key: record[key] for key in ('at','kind','rows')}
+    for path, month in months.items():
+        store(path, month, compact=True)
+
+
+def refresh(path, loader=fetch):
+    data = json.loads(path.read_text()) if path.exists() else {}
+    folder = path.parent / 'history'
+    archive(data, folder)
+    failed = []
     with ThreadPoolExecutor(5) as pool:
-        for name,record in zip(sources,pool.map(fetch,sources)):
-            if record: data[name]=record
+        for name, record in zip(sources, pool.map(loader, sources)):
+            if record:
+                data[name] = record
+            else:
+                failed.append(name)
     if data:
-        tmp=out.with_suffix('.tmp')
-        tmp.write_text(json.dumps(data,indent=1))
-        tmp.replace(out)
+        archive(data, folder)
+        store(path, data)
+    return failed
+
+
+if __name__ == '__main__':
+    failed = refresh(out)
+    if failed:
+        print('Failed providers: '+', '.join(failed),file=sys.stderr)
+        sys.exit(2)

@@ -9,16 +9,32 @@ concurrency: prices
 jobs:
   refresh:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - run: python3 rates.py
-      - name: Publish snapshots
+      - run: python3 -m unittest -v
+      - name: Collect prices
+        id: collect
+        run: |
+          result=0
+          python3 rates.py || result=$?
+          if [ "$result" -eq 2 ]; then
+            echo "partial=true" >> "$GITHUB_OUTPUT"
+          elif [ "$result" -ne 0 ]; then
+            exit "$result"
+          fi
+      - name: Publish fresh prices and monthly history
         run: |
           python3 -m json.tool rates.json >/dev/null
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add rates.json
-          git diff --cached --quiet && { echo "No feeds updated"; exit 1; }
-          git commit -m "Refresh public GPU price snapshots"
-          git push
+          git add rates.json history/
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Refresh GPU prices and daily history"
+            git push
+          fi
+      - name: Report failed providers after publishing successful data
+        if: steps.collect.outputs.partial == 'true'
+        run: |
+          echo "::error::At least one GPU price source failed. See the provider annotations in Collect prices."
+          exit 1
