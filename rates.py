@@ -85,10 +85,21 @@ def store(path, data, compact=False):
     tmp.replace(path)
 
 
+def listed_rows(name, record):
+    # Only the three single-GPU list-price parsers above are approved for history.
+    if name not in sources or sources[name][1] != 'instance' or record['kind'] != 'instance':
+        return []
+    return [row for row in record['rows']
+            if not re.search(r'spot|preempt|interrupt|auction|bid price',row[0],re.I)]
+
+
 def archive(records, folder):
     """Last successful observation per provider per UTC day; never redate stale data."""
     months = {}
     for name, record in records.items():
+        rows = listed_rows(name, record)
+        if not rows:
+            continue
         ts = datetime.datetime.fromisoformat(record['at'])
         if not ts.tzinfo:
             raise ValueError('Missing UTC offset')
@@ -99,7 +110,7 @@ def archive(records, folder):
         providers = months[path].setdefault(day, {})
         prev = providers.get(name)
         if not prev or datetime.datetime.fromisoformat(prev['at']) < ts:
-            providers[name] = {key: record[key] for key in ('at','kind','rows')}
+            providers[name] = dict(at=record['at'],kind='instance',rows=rows)
     for path, month in months.items():
         store(path, month, compact=True)
 

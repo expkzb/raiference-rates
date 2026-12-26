@@ -27,7 +27,7 @@ class PriceTest(unittest.TestCase):
         self.assertEqual(data['Runpod'],new)
         jan = json.loads((self.root/'history/2027-01.json').read_text())
         self.assertNotIn('Lambda',jan['2027-01-01'])
-        self.assertEqual(len(jan['2027-01-01']),len(sources)-1)
+        self.assertEqual(set(jan['2027-01-01']),{'Runpod','DigitalOcean'})
         self.assertTrue((self.root/'history/2026-12.json').exists())
 
     def test_retries_keep_latest_success(self):
@@ -41,3 +41,11 @@ class PriceTest(unittest.TestCase):
         self.latest.write_text(json.dumps({'Lambda':sample('2026-12-26T00:00:00')}))
         self.assertEqual(refresh(self.latest,lambda _:None),list(sources))
         self.assertEqual(list(json.loads(self.latest.read_text())),['Lambda'])
+
+    def test_only_standard_instances(self):
+        data=sample('2026-12-26T03:17:00')
+        data['rows'].append(['A40 Spot',48,0.1])
+        archive({'Runpod':data,'Modal':data,'Lambda':dict(data,kind='managed')}, self.root)
+        day=json.loads((self.root/'2026-12.json').read_text())['2026-12-26']
+        self.assertEqual(list(day),['Runpod'])
+        self.assertEqual(day['Runpod']['rows'],[['A40',48,1]])
