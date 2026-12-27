@@ -86,8 +86,8 @@ def store(path, data, compact=False):
 
 
 def listed_rows(name, record):
-    # Only the three single-GPU list-price parsers above are approved for history.
-    if name not in sources or sources[name][1] != 'instance' or record['kind'] != 'instance':
+    # Preserve the billing basis of each source. Never merge spot and fixed rates.
+    if name not in sources or record.get('kind') != sources[name][1]:
         return []
     return [row for row in record['rows']
             if not re.search(r'spot|preempt|interrupt|auction|bid price',row[0],re.I)]
@@ -110,7 +110,7 @@ def archive(records, folder):
         providers = months[path].setdefault(day, {})
         prev = providers.get(name)
         if not prev or datetime.datetime.fromisoformat(prev['at']) < ts:
-            providers[name] = dict(at=record['at'],kind='instance',rows=rows)
+            providers[name] = dict(at=record['at'],kind=record['kind'],rows=rows)
     for path, month in months.items():
         store(path, month, compact=True)
 

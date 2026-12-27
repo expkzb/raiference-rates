@@ -20,14 +20,14 @@ class PriceTest(unittest.TestCase):
         old = sample('2026-12-31T23:50:00')
         new = sample('2027-01-01T00:05:00',2)
         self.latest.write_text(json.dumps({'Lambda':old}))
-        errors = refresh(self.latest, lambda n: None if n=='Lambda' else new)
+        errors = refresh(self.latest, lambda n: None if n=='Lambda' else dict(new,kind=sources[n][1]))
         self.assertEqual(errors,['Lambda'])
         data = json.loads(self.latest.read_text())
         self.assertEqual(data['Lambda'],old)
         self.assertEqual(data['Runpod'],new)
         jan = json.loads((self.root/'history/2027-01.json').read_text())
         self.assertNotIn('Lambda',jan['2027-01-01'])
-        self.assertEqual(set(jan['2027-01-01']),{'Runpod','DigitalOcean'})
+        self.assertEqual(set(jan['2027-01-01']),set(sources)-{'Lambda'})
         self.assertTrue((self.root/'history/2026-12.json').exists())
 
     def test_retries_keep_latest_success(self):
@@ -42,10 +42,24 @@ class PriceTest(unittest.TestCase):
         self.assertEqual(refresh(self.latest,lambda _:None),list(sources))
         self.assertEqual(list(json.loads(self.latest.read_text())),['Lambda'])
 
-    def test_only_standard_instances(self):
+    def test_reject_mismatched_kinds_and_spot(self):
         data=sample('2026-12-26T03:17:00')
         data['rows'].append(['A40 Spot',48,0.1])
         archive({'Runpod':data,'Modal':data,'Lambda':dict(data,kind='managed')}, self.root)
         day=json.loads((self.root/'2026-12.json').read_text())['2026-12-26']
         self.assertEqual(list(day),['Runpod'])
         self.assertEqual(day['Runpod']['rows'],[['A40',48,1]])
+
+    def test_all_fixed_billing_types(self):
+        records={}
+        for name,(_,kind) in sources.items():
+            record=dict(sample('2026-12-27T12:30:00'),kind=kind)
+            record['rows'].extend([['A40 '+tag,48,0.1] for tag in
+                                   ['Spot','preemptible','interruptible','auction','bid price']])
+            records[name]=record
+        archive(records,self.root)
+        day=json.loads((self.root/'2026-12.json').read_text())['2026-12-27']
+        self.assertEqual(set(day),set(sources))
+        for name,record in day.items():
+            self.assertEqual(record['kind'],sources[name][1])
+            self.assertEqual(record['rows'],[['A40',48,1]])
